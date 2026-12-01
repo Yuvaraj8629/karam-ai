@@ -1,0 +1,37 @@
+{
+  "metadata": {
+    "dataset_label": "SAMPLE / SIMULATED EMERGENCY BASES",
+    "is_sample_data": true,
+    "coordinates_type": "simulated_sample",
+    "note": "These coordinates and unit counts are simulated sample data for local hackathon testing and demonstration only."
+  },
+  "bases": [
+    {
+      "base_id": "BASE-MED-01",
+      "name": "Sample District Medical & Trauma Center",
+      "type": "Medical / Ambulance",
+      "latitude": 13.0827,
+      "longitude": 80.2707,
+      "available_units": 4,
+      "is_sample": true
+    },
+    {
+      "base_id": "BASE-SAR-02",
+      "name": "Sample NDRF Search & Rescue Staging Camp",
+      "type": "Search & Rescue",
+      "latitude": 13.0895,
+      "longitude": 80.2785,
+      "available_units": 3,
+      "is_sample": true
+    },
+    {
+      "base_id": "BASE-FIRE-03",
+      "name": "Sample Municipal Fire & Extraction Station",
+      "type": "Fire & Heavy Rescue",
+      "latitude": 13.0762,
+      "longitude": 80.2641,
+      "available_units": 2,
+      "is_sample": true
+    }
+  ]
+}

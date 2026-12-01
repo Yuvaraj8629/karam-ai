@@ -1,0 +1,13 @@
+# KARAM AI - Core Dependencies (Local & Offline-Friendly)
+# Install on Windows with: pip install -r requirements.txt
+
+streamlit>=1.38.0
+ultralytics>=8.3.0
+opencv-python>=4.10.0
+pillow>=10.4.0
+pandas>=2.2.0
+numpy>=1.26.0
+folium>=0.17.0
+streamlit-folium>=0.22.0
+imageio-ffmpeg>=0.5.1
+clip @ git+https://github.com/ultralytics/CLIP.git

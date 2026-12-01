@@ -1,0 +1,58 @@
+{
+  "metadata": {
+    "dataset_label": "SIMULATED SAMPLE GCP BENCHMARK",
+    "is_sample_data": true,
+    "note": "Sample Ground Control Points with realistic +/- 3-6 m simulated GPS jitter for testing the 10 m georeferencing evaluator. Do not cite as real field survey results."
+  },
+  "telemetry": {
+    "center_lat": 13.0827,
+    "center_lon": 80.2707,
+    "altitude_m": 80.0,
+    "fov_deg": 78.0,
+    "heading_deg": 0.0,
+    "image_width": 960,
+    "image_height": 540
+  },
+  "gcps": [
+    {
+      "label": "Sample GCP-1 (Road Intersection NW)",
+      "pixel_x": 180,
+      "pixel_y": 120,
+      "true_lat": 13.082885,
+      "true_lon": 80.270312,
+      "is_sample": true
+    },
+    {
+      "label": "Sample GCP-2 (Roof Corner NE)",
+      "pixel_x": 760,
+      "pixel_y": 140,
+      "true_lat": 13.082848,
+      "true_lon": 80.271095,
+      "is_sample": true
+    },
+    {
+      "label": "Sample GCP-3 (Center Plaza)",
+      "pixel_x": 480,
+      "pixel_y": 270,
+      "true_lat": 13.082728,
+      "true_lon": 80.270732,
+      "is_sample": true
+    },
+    {
+      "label": "Sample GCP-4 (Bridge Approach SW)",
+      "pixel_x": 220,
+      "pixel_y": 430,
+      "true_lat": 13.082515,
+      "true_lon": 80.270380,
+      "is_sample": true
+    },
+    {
+      "label": "Sample GCP-5 (Parking Lot SE)",
+      "pixel_x": 810,
+      "pixel_y": 420,
+      "true_lat": 13.082540,
+      "true_lon": 80.271158,
+      "is_sample": true
+    }
+  ]
+}

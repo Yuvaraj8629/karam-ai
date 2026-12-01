@@ -1,0 +1,20 @@
+# Python & Virtual Environment
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+
+# Model weights (downloaded automatically on first run; too large for GitHub)
+*.pt
+*.onnx
+weights/
+
+# Generated outputs (keep folder via .gitkeep)
+outputs/*
+!outputs/.gitkeep
+
+# Local databases & secrets
+*.db
+.streamlit/secrets.toml
