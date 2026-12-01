@@ -7,13 +7,19 @@ from typing import Any
 
 import folium
 
-from agents.base import SpatialReport
+from agents.base import ResponsePlan, SpatialReport
 
 DAMAGE_COLORS: dict[str, str] = {
     "Critical": "#b91c1c",  # Dark red
     "Severe": "#ef4444",    # Red
     "Moderate": "#f97316",  # Orange
     "Minimal": "#16a34a",   # Green
+}
+
+PRIORITY_ROUTE_COLORS: dict[str, str] = {
+    "High": "#dc2626",
+    "Medium": "#ea580c",
+    "Low": "#2563eb",
 }
 
 CATEGORY_MARKER_COLORS: dict[str, str] = {
@@ -28,13 +34,19 @@ CATEGORY_MARKER_COLORS: dict[str, str] = {
 def build_disaster_map(
     spatial_report: SpatialReport,
     sample_bases: list[dict[str, Any]] | None = None,
+    response_plan: ResponsePlan | None = None,
     zoom_start: int = 17,
     fit_to_all: bool = True,
 ) -> folium.Map:
-    """Build an interactive Folium map of incident zones, detections, and sample bases."""
+    """Build an interactive Folium map of zones, detections, bases, and dispatch routes."""
     center_lat = spatial_report.telemetry.center_lat
     center_lon = spatial_report.telemetry.center_lon
     all_points: list[list[float]] = [[center_lat, center_lon]]
+    actions_by_zone = (
+        {a.zone_id: a for a in response_plan.actions}
+        if response_plan is not None
+        else {}
+    )
 
     fmap = folium.Map(
         location=[center_lat, center_lon],
@@ -73,8 +85,15 @@ def build_disaster_map(
     for zone in spatial_report.incident_zones:
         all_points.append([zone.center_lat, zone.center_lon])
         color = DAMAGE_COLORS.get(zone.damage_level, "#f97316")
+        action = actions_by_zone.get(zone.zone_id)
+        prio_line = (
+            f"<b>Rescue Priority: {escape(action.priority)}</b><br>"
+            if action is not None
+            else ""
+        )
         popup_html = (
             f"<b>{escape(zone.zone_id)} — {escape(zone.damage_level)}</b><br>"
+            f"{prio_line}"
             f"Severity score: {zone.severity_score:.1f}/100<br>"
             f"Objects: {zone.total_objects} "
             f"(People: {zone.people_count}, Vehicles: {zone.vehicle_count}, "
@@ -139,7 +158,37 @@ def build_disaster_map(
             ).add_to(bases_group)
         bases_group.add_to(fmap)
 
-    # Layer 4: GCP Error Vectors (when benchmark / GCPs were evaluated)
+    # Layer 4: Emergency Dispatch Routes (Phase 4)
+    if response_plan is not None and response_plan.routes:
+        routes_group = folium.FeatureGroup(name="Emergency Dispatch Routes", show=True)
+        for route in response_plan.routes:
+            start_pt = [route.base_lat, route.base_lon]
+            end_pt = [route.target_lat, route.target_lon]
+            all_points.extend([start_pt, end_pt])
+            r_color = PRIORITY_ROUTE_COLORS.get(route.priority, "#2563eb")
+            folium.PolyLine(
+                locations=[start_pt, end_pt],
+                color=r_color,
+                weight=4,
+                opacity=0.85,
+                dash_array="8 6",
+                tooltip=(
+                    f"[{route.priority}] {route.base_name} -> {route.zone_id} "
+                    f"(~{route.estimated_road_km:.2f} km, ~{route.estimated_eta_min:.1f} min)"
+                ),
+                popup=folium.Popup(
+                    f"<b>Dispatch Route to {escape(route.zone_id)}</b><br>"
+                    f"Priority: <b>{escape(route.priority)}</b><br>"
+                    f"Base: {escape(route.base_name)} ({escape(route.base_type)})<br>"
+                    f"Straight distance: {route.straight_distance_km:.2f} km<br>"
+                    f"Est. road distance: {route.estimated_road_km:.2f} km<br>"
+                    f"Est. ETA: {route.estimated_eta_min:.1f} min",
+                    max_width=300,
+                ),
+            ).add_to(routes_group)
+        routes_group.add_to(fmap)
+
+    # Layer 5: GCP Error Vectors (when benchmark / GCPs were evaluated)
     acc = spatial_report.accuracy_report
     if acc is not None and acc.gcp_errors:
         gcp_group = folium.FeatureGroup(name="GCP Accuracy Audit Points", show=True)

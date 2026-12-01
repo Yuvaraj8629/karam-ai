@@ -220,3 +220,110 @@ class SpatialReport:
     geo_records: list[GeoDetectionRecord] = field(default_factory=list)
     incident_zones: list[IncidentZone] = field(default_factory=list)
     accuracy_report: AccuracyReport | None = None
+
+
+@dataclass(slots=True)
+class DispatchRoute:
+    """Planned emergency dispatch route from a rescue base to an incident zone."""
+
+    zone_id: str
+    priority: str  # High, Medium, Low
+    base_id: str
+    base_name: str
+    base_type: str
+    base_lat: float
+    base_lon: float
+    target_lat: float
+    target_lon: float
+    straight_distance_km: float
+    estimated_road_km: float
+    estimated_eta_min: float
+    units_assigned: int
+    is_sample_base: bool = True
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return flat dictionary representation for UI tables."""
+        return {
+            "zone_id": self.zone_id,
+            "priority": self.priority,
+            "base_name": self.base_name,
+            "unit_type": self.base_type,
+            "units_assigned": self.units_assigned,
+            "straight_km": round(self.straight_distance_km, 2),
+            "est_road_km": round(self.estimated_road_km, 2),
+            "est_eta_min": round(self.estimated_eta_min, 1),
+            "is_sample_base": self.is_sample_base,
+        }
+
+
+@dataclass(slots=True)
+class RescueAction:
+    """Prioritized, explainable emergency response action for one incident zone."""
+
+    zone_id: str
+    priority: str  # High, Medium, Low
+    priority_score: float
+    damage_level: str
+    severity_score: float
+    people_count: int
+    vehicle_count: int
+    building_count: int
+    recommended_action: str
+    assigned_base: str
+    assigned_unit_type: str
+    est_eta_min: float | None
+    explanation_factors: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return flat dictionary for tables and CSV export."""
+        return {
+            "zone_id": self.zone_id,
+            "priority": self.priority,
+            "priority_score": round(self.priority_score, 1),
+            "damage_level": self.damage_level,
+            "severity_score": round(self.severity_score, 1),
+            "people": self.people_count,
+            "vehicles": self.vehicle_count,
+            "buildings": self.building_count,
+            "recommended_action": self.recommended_action,
+            "assigned_base": self.assigned_base,
+            "unit_type": self.assigned_unit_type,
+            "est_eta_min": round(self.est_eta_min, 1) if self.est_eta_min is not None else None,
+            "why_recommended": " | ".join(self.explanation_factors),
+        }
+
+
+@dataclass(slots=True)
+class ResponsePlan:
+    """Output produced by Agent 4 (Emergency Response Planning Agent)."""
+
+    overall_priority: str  # High, Medium, Low
+    actions: list[RescueAction] = field(default_factory=list)
+    routes: list[DispatchRoute] = field(default_factory=list)
+    priority_counts: dict[str, int] = field(default_factory=dict)
+    executive_summary: str = ""
+    planning_notes: list[str] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class AgentTraceStep:
+    """Single step recorded by the 4-Agent Orchestrator."""
+
+    agent_number: int
+    agent_name: str
+    status: str
+    duration_sec: float
+    summary: str
+
+
+@dataclass(slots=True)
+class MissionResult:
+    """Complete end-to-end result across all 4 KARAM AI agents."""
+
+    mission_id: str
+    created_at_iso: str
+    detection_summary: DetectionSummary
+    damage_report: DamageReport
+    spatial_report: SpatialReport
+    response_plan: ResponsePlan
+    agent_trace: list[AgentTraceStep] = field(default_factory=list)

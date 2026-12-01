@@ -1,11 +1,11 @@
-"""KARAM AI — Phase 3 Application (Detection + Damage + Spatial Intelligence).
+"""KARAM AI — Phase 4 Application (All 4 Agents + Routing + Exports).
 
 Agentic AI-Powered Disaster Assessment and Emergency Response System.
-Phase 3 adds:
-- Agent 2 (Damage Assessment Agent): visual CV heuristics + detection context
-- Agent 3 (Spatial Intelligence Agent): EXIF/GSD pixel-to-GPS projection,
-  incident zone clustering, interactive Folium disaster map, and honest
-  10-metre georeferencing accuracy evaluation.
+Phase 4 adds:
+- Agent 4 (Emergency Response Planning Agent): High/Medium/Low priorities,
+  explainable recommendations, nearest-unit dispatch & offline route planning
+- 4-Agent Orchestrator with live execution trace
+- CSV, GeoJSON (detections, zones, routes), and SQLite mission history exports.
 """
 
 from __future__ import annotations
@@ -27,23 +27,33 @@ from agents.base import (
     DamageReport,
     DetectionSummary,
     GCPPoint,
+    MissionResult,
+    ResponsePlan,
     SpatialReport,
     TelemetryConfig,
 )
-from agents.damage_agent import DamageAssessmentAgent
 from agents.detection_agent import (
     DEFAULT_WORLD_CLASSES,
     DetectionAgent,
     load_yolo_model,
 )
-from agents.spatial_agent import SpatialIntelligenceAgent
+from core.demo_utils import build_sample_demo_mission
+from core.exporter import (
+    detections_to_csv_bytes,
+    load_mission_history,
+    mission_to_geojson_bytes,
+    response_plan_to_csv_bytes,
+    save_mission_to_sqlite,
+)
 from core.geo_utils import evaluate_gcp_accuracy, extract_exif_gps
 from core.map_utils import build_disaster_map
+from core.orchestrator import run_post_detection_pipeline
 from core.video_utils import get_video_metadata, load_image_bgr
 
 APP_ROOT = Path(__file__).resolve().parent
 RESOURCES_PATH = APP_ROOT / "data" / "resources.json"
 SAMPLE_GCP_PATH = APP_ROOT / "data" / "samples" / "sample_gcp_benchmark.json"
+DB_PATH = APP_ROOT / "data" / "karam.db"
 OUTPUTS_DIR = APP_ROOT / "outputs"
 OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -65,6 +75,8 @@ def init_session_state() -> None:
         "active_detection_summary": None,
         "active_damage_report": None,
         "active_spatial_report": None,
+        "active_response_plan": None,
+        "active_mission_result": None,
         "benchmark_accuracy_report": None,
         "benchmark_spatial_report": None,
         "telemetry_lat": 13.082700,
@@ -148,28 +160,27 @@ def build_telemetry_from_cfg(cfg: dict[str, object]) -> TelemetryConfig:
     )
 
 
-def run_agents_2_and_3(
+def execute_agents_2_to_4(
     detection_summary: DetectionSummary,
     telemetry: TelemetryConfig,
     image_bgr: np.ndarray | None = None,
     video_path: str | Path | None = None,
     gcps: list[GCPPoint] | None = None,
-) -> tuple[DamageReport, SpatialReport]:
-    """Run Agent 2 (Damage) and Agent 3 (Spatial Intelligence) on Agent 1 output."""
-    damage_agent = DamageAssessmentAgent()
-    damage_report = damage_agent.assess(
+    existing_damage_report: DamageReport | None = None,
+) -> MissionResult:
+    """Run Agents 2 -> 3 -> 4 via orchestrator and log mission to SQLite."""
+    bases = load_sample_resources().get("bases", [])
+    mission = run_post_detection_pipeline(
         detection_summary=detection_summary,
+        telemetry=telemetry,
+        bases=bases,
         image_bgr=image_bgr,
         video_path=video_path,
+        gcps=gcps,
+        existing_damage_report=existing_damage_report,
     )
-    spatial_agent = SpatialIntelligenceAgent()
-    spatial_report = spatial_agent.analyze(
-        detection_summary=detection_summary,
-        damage_report=damage_report,
-        telemetry=telemetry,
-        gcps=gcps or [],
-    )
-    return damage_report, spatial_report
+    save_mission_to_sqlite(mission, DB_PATH)
+    return mission
 
 
 def render_detection_metrics(summary: DetectionSummary) -> None:
@@ -268,11 +279,43 @@ def render_image_detection_panel(cfg: dict[str, object]) -> None:
     )
 
     if uploaded_image is None:
-        st.info(
-            "Upload an image to run Agent 1 (Detection), Agent 2 (Damage Assessment), "
-            "and Agent 3 (Spatial Mapping).",
-            icon=":material/upload_file:",
-        )
+        summary: DetectionSummary | None = st.session_state.get("image_detection_summary")
+        if (
+            summary is not None
+            and summary.source_name == "SIMULATED_SAMPLE_DISASTER_SCENE.png"
+            and st.session_state.get("image_original_rgb") is not None
+        ):
+            st.warning(
+                "Showing **SIMULATED SAMPLE DEMO SCENARIO** (pre-labeled sample detections, "
+                "simulated coordinates, and sample benchmark GCPs). Upload your own photo above "
+                "to run live YOLO inference.",
+                title="Sample demo mode active",
+                icon=":material/science:",
+            )
+            render_detection_metrics(summary)
+            col_orig, col_ann = st.columns(2)
+            with col_orig:
+                st.image(
+                    st.session_state["image_original_rgb"],
+                    caption="Simulated sample scene (input)",
+                    alt="Simulated sample disaster aerial scene for demonstration",
+                    width="stretch",
+                )
+            with col_ann:
+                st.image(
+                    summary.annotated_image_rgb,
+                    caption="Sample annotated detections",
+                    alt="Simulated sample scene annotated with detection bounding boxes",
+                    width="stretch",
+                )
+            st.markdown("#### Detected objects (sample demo)")
+            render_detection_table(summary, table_key="sample_demo_results")
+        else:
+            st.info(
+                "Upload an image to run Agents 1–4, or click **Load Sample Disaster Demo** above "
+                "for an instant 4-agent walkthrough.",
+                icon=":material/upload_file:",
+            )
         return
 
     image_bytes = uploaded_image.getvalue()
@@ -292,7 +335,7 @@ def render_image_detection_panel(cfg: dict[str, object]) -> None:
     action_col, info_col = st.columns([1, 3], vertical_alignment="center")
     with action_col:
         run_clicked = st.button(
-            "Run image analysis (Agents 1–3)",
+            "Run image analysis (Agents 1–4)",
             type="primary",
             icon=":material/search:",
             width="stretch",
@@ -310,7 +353,7 @@ def render_image_detection_panel(cfg: dict[str, object]) -> None:
             cfg["target_classes"],  # type: ignore[arg-type]
         )
         if agent is not None:
-            with st.spinner("Running Agent 1 (YOLO), Agent 2 (Damage), Agent 3 (Spatial)..."):
+            with st.spinner("Running Agents 1–4 (Detection, Damage, Spatial, Response)..."):
                 summary = agent.analyze_image(
                     image_bgr=image_bgr,
                     source_name=uploaded_image.name,
@@ -328,7 +371,7 @@ def render_image_detection_panel(cfg: dict[str, object]) -> None:
                         coord_source="EXIF GPS + GSD projection",
                         is_simulated=False,
                     )
-                damage_report, spatial_report = run_agents_2_and_3(
+                mission = execute_agents_2_to_4(
                     detection_summary=summary,
                     telemetry=telemetry,
                     image_bgr=image_bgr,
@@ -337,8 +380,10 @@ def render_image_detection_panel(cfg: dict[str, object]) -> None:
             st.session_state["image_original_rgb"] = image_rgb
             st.session_state["image_detection_summary"] = summary
             st.session_state["active_detection_summary"] = summary
-            st.session_state["active_damage_report"] = damage_report
-            st.session_state["active_spatial_report"] = spatial_report
+            st.session_state["active_damage_report"] = mission.damage_report
+            st.session_state["active_spatial_report"] = mission.spatial_report
+            st.session_state["active_response_plan"] = mission.response_plan
+            st.session_state["active_mission_result"] = mission
 
     summary: DetectionSummary | None = st.session_state.get("image_detection_summary")
     if summary is not None and summary.source_name == uploaded_image.name:
@@ -387,7 +432,7 @@ def render_video_detection_panel(cfg: dict[str, object]) -> None:
         return
 
     run_clicked = st.button(
-        "Run video analysis (Agents 1–3)",
+        "Run video analysis (Agents 1–4)",
         type="primary",
         icon=":material/movie_filter:",
         width="content",
@@ -438,9 +483,9 @@ def render_video_detection_panel(cfg: dict[str, object]) -> None:
                     imgsz=int(cfg["imgsz"]),
                     progress_callback=update_progress,
                 )
-                progress_bar.progress(1.0, text="Running Damage & Spatial Agents...")
+                progress_bar.progress(1.0, text="Running Damage, Spatial & Response Agents...")
                 telemetry = build_telemetry_from_cfg(cfg)
-                damage_report, spatial_report = run_agents_2_and_3(
+                mission = execute_agents_2_to_4(
                     detection_summary=summary,
                     telemetry=telemetry,
                     video_path=tmp_in_path,
@@ -448,8 +493,10 @@ def render_video_detection_panel(cfg: dict[str, object]) -> None:
                 progress_bar.progress(1.0, text="Video analysis complete.")
                 st.session_state["video_detection_summary"] = summary
                 st.session_state["active_detection_summary"] = summary
-                st.session_state["active_damage_report"] = damage_report
-                st.session_state["active_spatial_report"] = spatial_report
+                st.session_state["active_damage_report"] = mission.damage_report
+                st.session_state["active_spatial_report"] = mission.spatial_report
+                st.session_state["active_response_plan"] = mission.response_plan
+                st.session_state["active_mission_result"] = mission
             finally:
                 tmp_in_path.unlink(missing_ok=True)
 
@@ -478,7 +525,10 @@ def render_video_detection_panel(cfg: dict[str, object]) -> None:
         render_detection_table(summary, table_key="video_results")
 
 
-def render_folium_map(spatial_report: SpatialReport) -> None:
+def render_folium_map(
+    spatial_report: SpatialReport,
+    response_plan: ResponsePlan | None = None,
+) -> None:
     """Render the interactive Folium map at full container width with framing control."""
     framing = st.segmented_control(
         "Map framing",
@@ -491,13 +541,14 @@ def render_folium_map(spatial_report: SpatialReport) -> None:
     disaster_map = build_disaster_map(
         spatial_report,
         sample_bases=bases,
+        response_plan=response_plan,
         fit_to_all=fit_to_all,
     )
     st.iframe(
         disaster_map.get_root().render(),
         width="stretch",
         height=540,
-        alt="Interactive disaster map showing incident zones, detections, and sample rescue bases",
+        alt="Interactive disaster map showing incident zones, detections, dispatch routes, and sample rescue bases",
     )
 
 
@@ -506,12 +557,13 @@ def render_damage_and_map_tab(cfg: dict[str, object]) -> None:
     damage_report: DamageReport | None = st.session_state.get("active_damage_report")
     spatial_report: SpatialReport | None = st.session_state.get("active_spatial_report")
     active_summary: DetectionSummary | None = st.session_state.get("active_detection_summary")
+    response_plan: ResponsePlan | None = st.session_state.get("active_response_plan")
 
     if damage_report is None or spatial_report is None or active_summary is None:
         st.info(
             "No image or video has been analyzed yet. Showing the baseline map with "
             "Scene Center and Sample Rescue Bases—go to **Detection Agent** and run an "
-            "analysis to plot disaster detections and severity zones.",
+            "analysis to plot disaster detections, severity zones, and dispatch routes.",
             icon=":material/map:",
         )
         baseline_tel = build_telemetry_from_cfg(cfg)
@@ -534,19 +586,22 @@ def render_damage_and_map_tab(cfg: dict[str, object]) -> None:
         )
 
     if st.button(
-        "Update map with current sidebar telemetry",
+        "Update map & dispatch plan with current sidebar telemetry",
         icon=":material/refresh:",
         width="content",
         key="reproject_spatial_btn",
     ):
         updated_telemetry = build_telemetry_from_cfg(cfg)
-        spatial_agent = SpatialIntelligenceAgent()
-        st.session_state["active_spatial_report"] = spatial_agent.analyze(
+        mission = execute_agents_2_to_4(
             detection_summary=active_summary,
-            damage_report=damage_report,
             telemetry=updated_telemetry,
+            existing_damage_report=damage_report,
         )
-        spatial_report = st.session_state["active_spatial_report"]
+        st.session_state["active_spatial_report"] = mission.spatial_report
+        st.session_state["active_response_plan"] = mission.response_plan
+        st.session_state["active_mission_result"] = mission
+        spatial_report = mission.spatial_report
+        response_plan = mission.response_plan
 
     st.subheader("Agent 2 — Damage & severity assessment")
     c1, c2, c3, c4, c5 = st.columns(5)
@@ -564,7 +619,7 @@ def render_damage_and_map_tab(cfg: dict[str, object]) -> None:
 
     st.divider()
     st.subheader("Agent 3 — Interactive disaster map")
-    render_folium_map(spatial_report)
+    render_folium_map(spatial_report, response_plan=response_plan)
 
     col_zones, col_geo = st.columns(2)
     with col_zones:
@@ -605,6 +660,12 @@ def render_accuracy_audit_tab() -> None:
                 "Status: **UNVERIFIED** — No ground-truth Ground Control Points (GCPs) were provided "
                 "for the current upload, so positional error cannot be claimed.",
                 icon=":material/help:",
+            )
+        elif acc.status == "VERIFIED_SAMPLE_BENCHMARK" and acc.mean_error_m is not None:
+            st.info(
+                f"Active sample demo evaluated against 5 simulated benchmark GCPs: "
+                f"Mean error **{acc.mean_error_m:.2f} m** (Target: <= 10 m).",
+                icon=":material/science:",
             )
         for note in acc.notes:
             st.caption(f"• {note}")
@@ -727,6 +788,114 @@ def render_accuracy_audit_tab() -> None:
         )
 
 
+def render_response_and_exports_tab() -> None:
+    """Render Agent 4 (Rescue Priorities, Explainability, Routing) and Exports."""
+    mission: MissionResult | None = st.session_state.get("active_mission_result")
+    if mission is None:
+        st.info(
+            "Run **Image analysis** or **Video analysis** in **Detection Agent** first "
+            "to generate rescue priorities, resource dispatch routes, and CSV/GeoJSON exports.",
+            icon=":material/emergency:",
+        )
+    else:
+        plan = mission.response_plan
+        counts = plan.priority_counts
+
+        st.subheader("Agent 4 — Emergency response plan & dispatch")
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Overall priority", plan.overall_priority)
+        m2.metric("High priority zones", counts.get("High", 0))
+        m3.metric("Medium priority zones", counts.get("Medium", 0))
+        m4.metric("Low priority zones", counts.get("Low", 0))
+
+        st.info(plan.executive_summary, icon=":material/campaign:")
+        for note in plan.planning_notes:
+            st.caption(f"• {note}")
+
+        st.markdown("#### Prioritized rescue recommendations (explainable)")
+        badge_colors = {"High": "red", "Medium": "orange", "Low": "green"}
+        for action in plan.actions:
+            with st.container(border=True):
+                h_col1, h_col2 = st.columns([3, 1], vertical_alignment="center")
+                with h_col1:
+                    st.markdown(
+                        f"**{action.zone_id}** — {action.recommended_action}"
+                    )
+                with h_col2:
+                    st.badge(
+                        f"{action.priority} priority ({action.priority_score:.0f}/100)",
+                        color=badge_colors.get(action.priority, "gray"),
+                    )
+                st.caption(
+                    f"Damage: `{action.damage_level}` ({action.severity_score:.1f}/100) | "
+                    f"People: `{action.people_count}` | Vehicles: `{action.vehicle_count}` | "
+                    f"Buildings: `{action.building_count}` | Assigned: `{action.assigned_base}`"
+                )
+                for factor in action.explanation_factors:
+                    st.write(f"- {factor}")
+
+        st.markdown("#### Resource allocation & route plan")
+        if plan.routes:
+            route_rows = [r.to_dict() for r in plan.routes]
+            st.dataframe(
+                pd.DataFrame(route_rows),
+                alt="Emergency resource assignments and estimated offline route distances",
+                hide_index=True,
+            )
+        else:
+            st.warning("No dispatch routes available (no bases with available units).")
+
+        st.divider()
+        st.markdown("#### Export mission intelligence (CSV & GeoJSON)")
+        stem = "".join(
+            ch if ch.isalnum() or ch in ("-", "_") else "_"
+            for ch in Path(mission.detection_summary.source_name).stem
+        )
+        d_col1, d_col2, d_col3 = st.columns(3)
+        with d_col1:
+            st.download_button(
+                "Download geospatial detections CSV",
+                data=detections_to_csv_bytes(mission.spatial_report),
+                file_name=f"{stem}_detections.csv",
+                mime="text/csv",
+                icon=":material/table_view:",
+                width="stretch",
+                key="download_detections_csv_btn",
+            )
+        with d_col2:
+            st.download_button(
+                "Download response plan CSV",
+                data=response_plan_to_csv_bytes(mission.response_plan),
+                file_name=f"{stem}_response_plan.csv",
+                mime="text/csv",
+                icon=":material/assignment:",
+                width="stretch",
+                key="download_response_csv_btn",
+            )
+        with d_col3:
+            st.download_button(
+                "Download complete GeoJSON",
+                data=mission_to_geojson_bytes(mission),
+                file_name=f"{stem}_mission.geojson",
+                mime="application/geo+json",
+                icon=":material/public:",
+                width="stretch",
+                key="download_geojson_btn",
+            )
+
+    st.divider()
+    st.markdown("#### Local SQLite mission history (`data/karam.db`)")
+    history = load_mission_history(DB_PATH, limit=15)
+    if history:
+        st.dataframe(
+            pd.DataFrame(history),
+            alt="Recent KARAM AI mission runs saved in local SQLite database",
+            hide_index=True,
+        )
+    else:
+        st.caption("No completed missions logged in SQLite yet.")
+
+
 def render_sidebar() -> dict[str, object]:
     """Render sidebar controls and return selected detection and telemetry settings."""
     with st.sidebar:
@@ -845,9 +1014,9 @@ def render_sidebar() -> dict[str, object]:
         phases = [
             ("Phase 1: Environment & Structure", "Done"),
             ("Phase 2: Detection Agent (YOLO)", "Done"),
-            ("Phase 3: Damage & Spatial Agents", "Active"),
-            ("Phase 4: Response Agent & Exports", "Next"),
-            ("Phase 5: Polish & Demo Scenarios", "Pending"),
+            ("Phase 3: Damage & Spatial Agents", "Done"),
+            ("Phase 4: Response Agent & Exports", "Done"),
+            ("Phase 5: Polish & Demo Scenarios", "Active"),
         ]
         for label, status in phases:
             st.caption(f"**{status}** — {label}")
@@ -889,31 +1058,60 @@ def render_sidebar() -> dict[str, object]:
 
 
 def main() -> None:
-    """Render the KARAM AI Phase 3 Streamlit dashboard."""
+    """Render the KARAM AI Phase 4 Streamlit dashboard."""
     init_session_state()
     cfg = render_sidebar()
 
     st.title("KARAM AI")
     st.caption(
         "Agentic AI-Powered Disaster Assessment and Emergency Response System — "
-        "Phase 3: Detection, Damage Assessment & Spatial Map"
+        "4-Agent Pipeline, Interactive Map, Routing & Exports"
     )
 
-    active_view = st.segmented_control(
-        "Workspace view",
-        options=[
-            "Detection Agent",
-            "Damage & Spatial Map",
-            "Accuracy Audit (10 m)",
-            "4-Agent Pipeline",
-            "Limitations & Sample Data",
-        ],
-        default="Detection Agent",
-        key="active_view_selector",
-    )
+    demo_col1, demo_col2 = st.columns([3, 1], vertical_alignment="center")
+    with demo_col1:
+        active_view = st.segmented_control(
+            "Workspace view",
+            options=[
+                "Detection Agent",
+                "Damage & Spatial Map",
+                "Emergency Response & Exports",
+                "Accuracy Audit (10 m)",
+                "4-Agent Pipeline",
+                "Limitations & Sample Data",
+            ],
+            default="Detection Agent",
+            key="active_view_selector",
+        )
+    with demo_col2:
+        if st.button(
+            "Load sample disaster demo",
+            icon=":material/play_circle:",
+            width="stretch",
+            key="load_sample_demo_btn",
+            help="Loads a clearly labeled simulated disaster scenario across all 4 agents in <1 second.",
+        ):
+            bases = load_sample_resources().get("bases", [])
+            orig_rgb, demo_mission = build_sample_demo_mission(
+                sample_gcp_path=SAMPLE_GCP_PATH,
+                bases=bases,
+            )
+            save_mission_to_sqlite(demo_mission, DB_PATH)
+            st.session_state["image_original_rgb"] = orig_rgb
+            st.session_state["image_detection_summary"] = demo_mission.detection_summary
+            st.session_state["active_detection_summary"] = demo_mission.detection_summary
+            st.session_state["active_damage_report"] = demo_mission.damage_report
+            st.session_state["active_spatial_report"] = demo_mission.spatial_report
+            st.session_state["active_response_plan"] = demo_mission.response_plan
+            st.session_state["active_mission_result"] = demo_mission
+            st.session_state["benchmark_accuracy_report"] = (
+                demo_mission.spatial_report.accuracy_report
+            )
 
     if active_view == "Damage & Spatial Map":
         render_damage_and_map_tab(cfg)
+    elif active_view == "Emergency Response & Exports":
+        render_response_and_exports_tab()
     elif active_view == "Accuracy Audit (10 m)":
         render_accuracy_audit_tab()
     elif active_view == "4-Agent Pipeline":
@@ -938,9 +1136,33 @@ def main() -> None:
             )
         with a4:
             st.markdown("#### 4. Response Agent")
-            st.badge("Phase 4 Next", color="gray")
+            st.badge("Active (Phase 4)", color="green")
             st.write(
                 "Assigns High/Medium/Low rescue priorities, resources, routes, and CSV/GeoJSON exports."
+            )
+
+        mission: MissionResult | None = st.session_state.get("active_mission_result")
+        st.divider()
+        st.markdown("#### Latest 4-agent execution trace")
+        if mission is not None and mission.agent_trace:
+            trace_rows = [
+                {
+                    "step": step.agent_number,
+                    "agent": step.agent_name,
+                    "status": step.status,
+                    "duration_sec": step.duration_sec,
+                    "summary": step.summary,
+                }
+                for step in mission.agent_trace
+            ]
+            st.dataframe(
+                pd.DataFrame(trace_rows),
+                alt="Execution trace showing all 4 agents running sequentially",
+                hide_index=True,
+            )
+        else:
+            st.info(
+                "Run an image or video analysis in **Detection Agent** to view the live 4-agent execution trace."
             )
     elif active_view == "Limitations & Sample Data":
         st.subheader("Known detection & georeferencing limitations")
